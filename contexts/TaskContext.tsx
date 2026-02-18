@@ -1,9 +1,14 @@
-import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import uuid from 'react-native-uuid';
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useCallback,
+  ReactNode,
+} from 'react';
 
-import { Task, TaskFormData, TaskContextType, Priority, TaskStatus } from '@/types';
-import { STORAGE_KEYS } from '@/constants/EisenhowerMatrix';
+import { Task, TaskFormData, TaskContextType, Priority } from '@/types';
+import * as TaskRepository from '@/lib/taskRepository';
 
 const TaskContext = createContext<TaskContextType | undefined>(undefined);
 
@@ -24,7 +29,6 @@ export const TaskProvider: React.FC<TaskProviderProps> = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Load tasks from AsyncStorage on app start
   useEffect(() => {
     loadTasks();
   }, []);
@@ -32,17 +36,8 @@ export const TaskProvider: React.FC<TaskProviderProps> = ({ children }) => {
   const loadTasks = async () => {
     try {
       setLoading(true);
-      const storedTasks = await AsyncStorage.getItem(STORAGE_KEYS.TASKS);
-      if (storedTasks) {
-        const parsedTasks = JSON.parse(storedTasks).map((task: any) => ({
-          ...task,
-          createdAt: new Date(task.createdAt),
-          updatedAt: new Date(task.updatedAt),
-          dueDate: task.dueDate ? new Date(task.dueDate) : undefined,
-          completedAt: task.completedAt ? new Date(task.completedAt) : undefined,
-        }));
-        setTasks(parsedTasks);
-      }
+      const dbTasks = await TaskRepository.getAllTasks();
+      setTasks(dbTasks);
     } catch (err) {
       setError('Failed to load tasks');
       console.error('Error loading tasks:', err);
@@ -51,32 +46,11 @@ export const TaskProvider: React.FC<TaskProviderProps> = ({ children }) => {
     }
   };
 
-  const saveTasks = async (newTasks: Task[]) => {
-    try {
-      await AsyncStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(newTasks));
-      setTasks(newTasks);
-      setError(null);
-    } catch (err) {
-      setError('Failed to save tasks');
-      console.error('Error saving tasks:', err);
-    }
-  };
-
   const addTask = async (taskData: TaskFormData) => {
     try {
-      const newTask: Task = {
-        id: uuid.v4() as string,
-        title: taskData.title.trim(),
-        description: taskData.description?.trim(),
-        priority: taskData.priority,
-        status: TaskStatus.PENDING,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        dueDate: taskData.dueDate,
-      };
-
-      const updatedTasks = [...tasks, newTask];
-      await saveTasks(updatedTasks);
+      const newTask = await TaskRepository.createTask(taskData);
+      setTasks((prev) => [newTask, ...prev]);
+      setError(null);
     } catch (err) {
       setError('Failed to add task');
       console.error('Error adding task:', err);
@@ -85,19 +59,11 @@ export const TaskProvider: React.FC<TaskProviderProps> = ({ children }) => {
 
   const updateTask = async (id: string, updates: Partial<Task>) => {
     try {
-      const updatedTasks = tasks.map(task =>
-        task.id === id
-          ? {
-              ...task,
-              ...updates,
-              updatedAt: new Date(),
-              completedAt: updates.status === TaskStatus.COMPLETED 
-                ? new Date() 
-                : task.completedAt
-            }
-          : task
-      );
-      await saveTasks(updatedTasks);
+      const updatedTask = await TaskRepository.updateTask(id, updates);
+      if (updatedTask) {
+        setTasks((prev) => prev.map((t) => (t.id === id ? updatedTask : t)));
+        setError(null);
+      }
     } catch (err) {
       setError('Failed to update task');
       console.error('Error updating task:', err);
@@ -106,8 +72,9 @@ export const TaskProvider: React.FC<TaskProviderProps> = ({ children }) => {
 
   const deleteTask = async (id: string) => {
     try {
-      const updatedTasks = tasks.filter(task => task.id !== id);
-      await saveTasks(updatedTasks);
+      await TaskRepository.deleteTask(id);
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+      setError(null);
     } catch (err) {
       setError('Failed to delete task');
       console.error('Error deleting task:', err);
@@ -116,23 +83,23 @@ export const TaskProvider: React.FC<TaskProviderProps> = ({ children }) => {
 
   const toggleTaskStatus = async (id: string) => {
     try {
-      const task = tasks.find(t => t.id === id);
-      if (!task) return;
-
-      const newStatus = task.status === TaskStatus.COMPLETED 
-        ? TaskStatus.PENDING 
-        : TaskStatus.COMPLETED;
-
-      await updateTask(id, { status: newStatus });
+      const updatedTask = await TaskRepository.toggleTaskStatus(id);
+      if (updatedTask) {
+        setTasks((prev) => prev.map((t) => (t.id === id ? updatedTask : t)));
+        setError(null);
+      }
     } catch (err) {
       setError('Failed to toggle task status');
       console.error('Error toggling task status:', err);
     }
   };
 
-  const getTasksByQuadrant = (priority: Priority): Task[] => {
-    return tasks.filter(task => task.priority === priority);
-  };
+  const getTasksByQuadrant = useCallback(
+    (priority: Priority): Task[] => {
+      return tasks.filter((task) => task.priority === priority);
+    },
+    [tasks]
+  );
 
   const value: TaskContextType = {
     tasks,
@@ -142,12 +109,10 @@ export const TaskProvider: React.FC<TaskProviderProps> = ({ children }) => {
     toggleTaskStatus,
     getTasksByQuadrant,
     loading,
-    error
+    error,
   };
 
   return (
-    <TaskContext.Provider value={value}>
-      {children}
-    </TaskContext.Provider>
+    <TaskContext.Provider value={value}>{children}</TaskContext.Provider>
   );
-}; 
+};

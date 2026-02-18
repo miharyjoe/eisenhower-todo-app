@@ -11,6 +11,11 @@ export enum TaskStatus {
   COMPLETED = 'completed'
 }
 
+export enum SyncStatus {
+  PENDING = 'pending',
+  SYNCED = 'synced',
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -21,6 +26,10 @@ export interface Task {
   updatedAt: Date;
   dueDate?: Date;
   completedAt?: Date;
+  syncStatus: SyncStatus;
+  version: number;
+  lastSyncedAt?: Date;
+  deletedAt?: Date;
 }
 
 export interface Quadrant {
